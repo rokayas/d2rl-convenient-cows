@@ -32,8 +32,8 @@ Set it to `false` and the plugin hooks nothing at all. The file is read when the
 
 ## Good to know
 
-- **Game and loader version.** Built for game version 3.4.95041 with D2RLoader 1.4.0-beta. At every start the plugin looks up each game routine it uses by its bytes and cross-checks them. If anything differs, for example after a game update, it hooks nothing and says so in its log. It never guesses.
-- **Tested with** D2RLoader 1.4.0-beta on the Steam release of the game, version 3.4.95041, in single player with an expansion character on Hell. Not tried: TCP/IP games, classic characters, other loader versions, the Battle.net release.
+- **Game and loader version.** Built for game version 3.4.95041 with D2RLoader 1.4.0-beta; it runs unchanged with 1.4.1-beta. At every start the plugin looks up each game routine it uses by its bytes and cross-checks them. If anything differs, for example after a game update, it hooks nothing and says so in its log. It never guesses.
+- **Tested with** D2RLoader 1.4.1-beta and 1.4.0-beta on the Steam release of the game, version 3.4.95041, in single player with an expansion character on Hell. Not tried: TCP/IP games, classic characters, other loader versions, the Battle.net release.
 - **Character history.** D2RLoader records plugins of this kind in a character's history. A character played with the plugin and later started without it shows a "Requires plugin" note on the character screen. The note changes nothing in the game.
 - **Log.** `d2rloader\logs\convenient-cows.log` has one line at start saying whether the plugin is ready, and one line for every click on the cow in Tristram: who clicked, whether they were eligible and why, and where the portal opened or why it did not. The loader starts the log afresh at every start.
 
