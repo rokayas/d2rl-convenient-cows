@@ -3,17 +3,18 @@
 //   test_cows <image.bin>
 //
 // image.bin: the game's image copied out of a D2RLoader process (an offset in the file is an offset in the image; the
-// game's code is packed on disk). The copy on this PC is of build 3.4.95041 under D2RLoader 1.3.1-beta
-// (D2R-plugin-ports\reference\game-image-3.4.95041-under-loader-1.3.1.bin) - the same game code as under 1.4.0-beta
-// except where the loader redirects calls; none of the routines' bytes the plugin checks are among those. The copy's
-// pointers are those of the process it came from: the test moves them to where the copy is in memory.
+// game's code is packed on disk). The copies on this PC are of build 3.4.95041 under D2RLoader 1.3.1-beta
+// (D2R-plugin-ports\reference\game-image-3.4.95041-under-loader-1.3.1.bin) and under D2RLoader 1.4.1-beta - the same
+// game code except where the loader redirects calls; the bytes the plugin checks leave the targets of such calls open.
+// The copy's pointers are those of the process it came from: the test moves them to where the copy is in memory.
 //
 // Part 1, the search: everything is found at the places read by hand, and a copy damaged in any one place the plugin
-//         relies on is refused (with a reason) - the plugin then hooks nothing.
+//         relies on is refused (with a reason) - the plugin then hooks nothing. A copy damaged in a place only the
+//         portal's name relies on still gives everything else: only the name is left out (with a reason).
 // Part 2, the decisions on a made-up game: fake game, units, rooms and quest records, and stand-ins for the game's
 //         routines (they keep a record of how they were called). The cow in Tristram set off by an eligible player
-//         opens exactly one portal with the cube's arguments and sets the game's flag; every other case leaves the
-//         game's routine's result alone and opens nothing.
+//         opens exactly one portal with the cube's arguments, gives it level 39 for its name and sets the game's flag;
+//         every other case leaves the game's routine's result alone and opens nothing.
 // Part 3, the settings file.
 //
 // Build: build.ps1 (it builds build\test_cows.exe); run: build\test_cows.exe <image.bin>
@@ -75,6 +76,19 @@ void rebase_pointers() {
   std::printf("  (moved %zu pointers of the copy to where it is in memory)\n", moved);
 }
 
+// A copy taken while this plugin was loaded has the loader's 5-byte jump of its hook at the start of the OperateFn 30
+// routine (the game's "push rbx / sub rsp,40h" begins 40 53 48 83 EC, the rest is left). The plugin looks for that
+// routine before it hooks it, so the game's 5 bytes are put back for the search.
+void unhook_copy() {
+  static const uint8_t game[5] = {0x40, 0x53, 0x48, 0x83, 0xEC};
+  static const uint8_t rest[8] = {0x40, 0x48, 0x8B, 0xD9, 0x48, 0x8B, 0x49, 0x08};
+  constexpr size_t at = 0x58DF00;
+  if (g_image_size > at + 16 && g_image[at] == 0xE9 && std::memcmp(g_image + at + 5, rest, sizeof(rest)) == 0) {
+    std::memcpy(g_image + at, game, sizeof(game));
+    std::printf("  (the copy has a hook's jump at +0x58DF00 - it was taken with the plugin loaded: the game's 5 bytes are put back)\n");
+  }
+}
+
 uintptr_t rva(const void* p) { return reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(g_image); }
 
 void part1() {
@@ -108,7 +122,12 @@ void part1() {
       {reinterpret_cast<const void*>(g_game.unit_square), 0x34A040, "unit square"},
       {reinterpret_cast<const void*>(g_game.find_spot), 0x517F90, "search for a place"},
       {reinterpret_cast<const void*>(g_game.create_portal), 0x432CE0, "portal routine"},
+      {g_game.uber_portal, 0x5DA430, "Uber Tristram portal routine"},
+      {reinterpret_cast<const void*>(g_game.set_level), 0x34E9D0, "setter of a portal's destination level"},
+      {g_game.partner_lookup, 0x490070, "portal partner lookup"},
+      {reinterpret_cast<const void*>(g_game.get_level), 0x34AD40, "reader of a portal's destination level"},
   };
+  check(g_naming_missing == nullptr, "what the portal's name needs is found");
   for (const auto& p : places) {
     char what[120];
     std::snprintf(what, sizeof(what), "%s at +0x%llX (found +0x%llX)", p.what, static_cast<unsigned long long>(p.expected),
@@ -173,6 +192,39 @@ void part1() {
     std::memcpy(g_image + d.at, saved, d.size);
   }
   check(locate(base, &missing), "the undamaged copy is found again");
+
+  // Damaged in a place only the portal's name relies on: everything else is found, the name is left out.
+  const Damage naming_damages[] = {
+      {0x5DA430 + 0x33, 1, "the Uber Tristram routine's level 0x6D (Harrogath)"},
+      {0x5DA430 + 0xE2, 1, "the Uber Tristram routine's object 60"},
+      {0x5DA430 + 0xF6, 1, "the Uber Tristram routine's level 136 for the portal routine"},
+      {0x5DA430 + 0x112, 1, "the Uber Tristram routine's level 136 for the setter"},
+      {0x5DA430 + 0x19, 1, "the Uber Tristram routine's call of the unit's room (its target)"},
+      {0x5DA430 + 0xAA, 1, "the Uber Tristram routine's call of the search (its target)"},
+      {0x5DA430 + 0xFF, 1, "the Uber Tristram routine's call of the portal routine (its target)"},
+      {0x5DA430 + 0x114, 1, "the Uber Tristram routine's call of the setter (its target)"},
+      {0x34E9D0 + 0x0C, 1, "the setter's byte argument"},
+      {0x34E9D0 + 0x2A, 1, "the setter's object type check"},
+      {0x490070 + 0x3A, 1, "the partner lookup's call of the reader (its target)"},
+      {0x490070 + 0x46, 1, "the partner lookup's 16-bit use of the level"},
+      {0x490070 + 0x49, 1, "the partner lookup's level-to-act call (its target)"},
+      {0x34AD40 + 0x23, 1, "the reader's object type check"},
+      {0x432CE0 + 0xD1, 1, "the portal routine's level-to-act call (its target)"},
+  };
+  for (const Damage& d : naming_damages) {
+    g_image[d.at] ^= 0x01;
+    const char* why = nullptr;
+    const bool ok = locate(base, &why);
+    char what[240];
+    std::snprintf(what, sizeof(what), "damaged %s (+0x%llX): the rest is found, the name is left out (%s)", d.what,
+                  static_cast<unsigned long long>(d.at), g_naming_missing ? g_naming_missing : "-");
+    check(ok && !why && g_game.create_portal && g_game.operate == g_image + 0x58DF00 && g_naming_missing && !g_game.set_level &&
+              !g_game.get_level && !g_game.uber_portal && !g_game.partner_lookup,
+          what);
+    g_image[d.at] ^= 0x01;
+  }
+  check(locate(base, &missing) && g_naming_missing == nullptr && g_game.set_level && g_game.get_level,
+        "the undamaged copy gives the portal's name again");
 }
 
 // --- part 2: a made-up game --------------------------------------------------------------------------------------------
@@ -238,6 +290,13 @@ struct SpotArgs {
 } g_spot;
 FakePath g_portal_path;
 FakeUnit g_portal;
+// The portal's destination level (its name), as the game's setter and reader keep it; and the order of events.
+alignas(16) uint8_t g_portal_data[kObjectData];
+uint32_t g_portal_level = 0;
+int g_set_calls = 0, g_get_calls = 0, g_event = 0, g_set_at = 0, g_flag_at = 0;
+int32_t g_set_value = -1;
+void* g_set_unit = nullptr;
+bool g_set_ignored = false, g_create_no_out = false, g_portal_no_data = false;
 
 int32_t __fastcall fake_mode(void* unit) { return static_cast<int32_t>(static_cast<FakeUnit*>(unit)->mode); }
 int32_t __fastcall fake_flag_get(void* game, int32_t quest, int32_t flag) {
@@ -246,6 +305,7 @@ int32_t __fastcall fake_flag_get(void* game, int32_t quest, int32_t flag) {
 }
 void __fastcall fake_flag_set(void* game, int32_t quest, int32_t flag) {
   ++g_flag_sets;
+  g_flag_at = ++g_event;
   if (game == g_fake_game && quest == 4 && flag == 11) g_game_flag = true;
 }
 int32_t __fastcall fake_quest_state(void* record, int32_t quest, int32_t flag) {
@@ -279,9 +339,21 @@ int32_t __fastcall fake_create_portal(void* game, void* unit, void* room, int32_
   if (out) *out = nullptr;
   if (g_create_fails) return 0;
   g_portal_path = FakePath{room, {}, x + 1, y, {}};
-  g_portal = FakeUnit{2, static_cast<uint32_t>(object), 77, 1, nullptr, {}, &g_portal_path};
-  if (out) *out = &g_portal;
+  g_portal = FakeUnit{2, static_cast<uint32_t>(object), 77, 1, g_portal_no_data ? nullptr : g_portal_data, {}, &g_portal_path};
+  g_portal_level = 4;  // what the game's init gives a red portal standing in Tristram
+  if (out && !g_create_no_out) *out = &g_portal;
   return 1;
+}
+void __fastcall fake_set_level(void* object, int32_t level) {
+  ++g_set_calls;
+  g_set_at = ++g_event;
+  g_set_unit = object;
+  g_set_value = level;
+  if (object == &g_portal && !g_set_ignored) g_portal_level = static_cast<uint8_t>(level);
+}
+uint32_t __fastcall fake_get_level(void* object) {
+  ++g_get_calls;
+  return object == &g_portal ? g_portal_level : 0xFFFFu;
 }
 // The game's routine of OperateFn 30 as it behaves: once, from the first mode.
 int32_t __fastcall fake_original(void* op, void*) {
@@ -304,6 +376,9 @@ void install_fakes() {
   g_game.unit_square = fake_unit_square;
   g_game.find_spot = fake_find_spot;
   g_game.create_portal = fake_create_portal;
+  g_game.set_level = fake_set_level;
+  g_game.get_level = fake_get_level;
+  g_naming_missing = nullptr;
   g_original = fake_original;
   g_bound = 1;
   g_enabled = true;
@@ -348,6 +423,12 @@ void new_game(uint8_t difficulty, uint8_t tables) {
   g_spot_fails = g_create_fails = false;
   g_create = CreateArgs{};
   g_spot = SpotArgs{};
+  std::memset(g_portal_data, 0, sizeof(g_portal_data));
+  g_portal_level = 0;
+  g_set_calls = g_get_calls = g_event = g_set_at = g_flag_at = 0;
+  g_set_value = -1;
+  g_set_unit = nullptr;
+  g_set_ignored = g_create_no_out = g_portal_no_data = false;
   g_log.clear();
 }
 
@@ -378,12 +459,24 @@ void part2() {
   check(logged("PORTAL OPENED") && logged("'Rokayas' (Barbarian, class 4, unit id 1)") && logged("object id 77 (class 60) at 25106,5099") &&
             logged("6 squares from the cow") && logged("Normal, expansion game"),
         "1: the log says who, where, which portal");
+  check(g_set_calls == 1 && g_set_unit == &g_portal && g_set_value == 39 && g_portal_level == 39,
+        "1: the new portal is given level 39 (the Moo Moo Farm) with the game's setter, once");
+  check(g_set_at > 0 && g_set_at < g_flag_at, "1: it is named right after the portal routine, before the game's flag is set");
+  check(g_get_calls == 2, "1: its level is read before and after");
+  check(logged("portal object id 77 named for the Cow Level") && logged("was 4 (Stony Field") && logged("is now 39 (Moo Moo Farm)"),
+        "1: one log line says which name the portal was given");
+  {
+    int lines = 0;
+    for (const auto& line : g_log)
+      if (line.find("named for the Cow Level") != std::string::npos || line.find("keeps the name") != std::string::npos) ++lines;
+    check(lines == 1, "1: exactly one line about the portal's name");
+  }
 
   // 2. The same cow clicked again (by anyone): the game's routine does nothing, nor does the plugin.
   g_log.clear();
-  g_create_calls = g_spot_calls = g_flag_sets = 0;
+  g_create_calls = g_spot_calls = g_flag_sets = g_set_calls = 0;
   r = click(&g_cow, &g_player, 250);
-  check(r == 0 && g_create_calls == 0 && g_spot_calls == 0 && g_flag_sets == 0, "2: a second click: no second portal");
+  check(r == 0 && g_create_calls == 0 && g_spot_calls == 0 && g_flag_sets == 0 && g_set_calls == 0, "2: a second click: no second portal");
   check(logged("did not explode now (it is in mode 1"), "2: the log says the cow did not explode now");
 
   // 3. Another cow (say after the area was reloaded) in the same game: the game's flag refuses it.
@@ -426,7 +519,7 @@ void part2() {
   g_normal.done[40] = true;
   g_cow_path.room = &g_act3_room;
   r = click(&g_cow, &g_player, 250);
-  check(r == 1 && g_create_calls == 0 && g_flag_reads == 0 && logged("level 78 (not Tristram"), "6: a cow in act 3: nothing");
+  check(r == 1 && g_create_calls == 0 && g_flag_reads == 0 && g_set_calls == 0 && logged("level 78 (not Tristram"), "6: a cow in act 3: nothing");
 
   // 7. The exploding chest (same routine, object 454): nothing, not a line.
   new_game(0, 0);
@@ -454,7 +547,8 @@ void part2() {
   g_normal.done[40] = true;
   g_create_fails = true;
   r = click(&g_cow, &g_player, 250);
-  check(g_create_calls == 1 && !g_game_flag && g_flag_sets == 0 && logged("returned 0"), "9: the portal routine refuses: flag clear");
+  check(g_create_calls == 1 && !g_game_flag && g_flag_sets == 0 && g_set_calls == 0 && g_get_calls == 0 && logged("returned 0"),
+        "9: the portal routine refuses: flag clear, nothing named");
 
   // 10. Switched off, not bound, unloaded: only the game's routine.
   new_game(0, 0);
@@ -534,6 +628,43 @@ void part2() {
   std::memset(g_player_data.name, 'A', 16);
   click(&g_cow, &g_player, 250);
   check(logged("player (Barbarian, class 4, unit id 1)"), "14: no ended name: the player without a name");
+
+  // 15. What the name needs was not found at start: the portal opens as in 0.1.0 and keeps the game's name.
+  new_game(0, 0);
+  g_normal.done[40] = true;
+  g_game.set_level = nullptr;
+  g_game.get_level = nullptr;
+  g_naming_missing = "the game's Uber Tristram portal routine";
+  r = click(&g_cow, &g_player, 250);
+  check(r == 1 && g_create_calls == 1 && g_game_flag && g_set_calls == 0 && g_get_calls == 0 && logged("PORTAL OPENED") &&
+            logged("portal object id 77 keeps the name the game gives a red portal in Tristram (Stony Field)") &&
+            logged("not found at start (the game's Uber Tristram portal routine)"),
+        "15: no setter found: the portal opens, is not named, and the log says so");
+  g_game.set_level = fake_set_level;
+  g_game.get_level = fake_get_level;
+  g_naming_missing = nullptr;
+
+  // 16. The setter does not take: the portal is open all the same; a warning says what it reads.
+  new_game(0, 0);
+  g_normal.done[40] = true;
+  g_set_ignored = true;
+  r = click(&g_cow, &g_player, 250);
+  check(g_create_calls == 1 && g_game_flag && g_set_calls == 1 && logged("W Cow click #") && logged("reads level 4 (Stony Field) afterwards"),
+        "16: the level does not change: the portal stays open, a warning says what it reads");
+
+  // 17. The new portal cannot be read (no unit given back, or no object data): it is not named, the rest as in 0.1.0.
+  new_game(0, 0);
+  g_normal.done[40] = true;
+  g_create_no_out = true;
+  r = click(&g_cow, &g_player, 250);
+  check(g_create_calls == 1 && g_game_flag && g_set_calls == 0 && g_get_calls == 0 && logged("could not be read as a red portal object"),
+        "17: no portal unit given back: not named, the flag set as before");
+  new_game(0, 0);
+  g_normal.done[40] = true;
+  g_portal_no_data = true;
+  r = click(&g_cow, &g_player, 250);
+  check(g_create_calls == 1 && g_game_flag && g_set_calls == 0 && logged("could not be read as a red portal object"),
+        "17: a portal without object data: not named");
 }
 
 // --- part 3: the settings ----------------------------------------------------------------------------------------------
@@ -592,6 +723,7 @@ int main(int argc, char** argv) {
       return 2;
     }
     rebase_pointers();
+    unhook_copy();
     part1();
   } else {
     std::printf("part 1 skipped (no image copy given)\n");

@@ -7,8 +7,8 @@
 D2RL_PLUGIN_MANIFEST_RESOURCE_ID RCDATA { D2RL_PLUGIN_RESOURCE_DWORD(D2RL_PLUGIN_ABI_VERSION) }
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION    0,1,0,0
- PRODUCTVERSION 0,1,0,0
+ FILEVERSION    0,1,1,0
+ PRODUCTVERSION 0,1,1,0
  FILEFLAGSMASK  0x3fL
  FILEFLAGS      0x0L
  FILEOS         0x40004L
@@ -21,11 +21,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName",      "rokayas"
       VALUE "FileDescription",  "Convenient Cows for Diablo II: Resurrected (D2RLoader plugin)"
-      VALUE "FileVersion",      "0.1.0"
+      VALUE "FileVersion",      "0.1.1"
       VALUE "InternalName",     "d2rl-convenient-cows"
       VALUE "OriginalFilename", "d2rl-convenient-cows.dll"
       VALUE "ProductName",      "Convenient Cows"
-      VALUE "ProductVersion",   "0.1.0"
+      VALUE "ProductVersion",   "0.1.1"
     END
   END
   BLOCK "VarFileInfo"

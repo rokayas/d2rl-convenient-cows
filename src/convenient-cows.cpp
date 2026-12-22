@@ -38,9 +38,31 @@
 // game this PC does not run the server of (the routine is the server's; it never runs in a game this PC only joined) -
 // is left as the game has it.
 //
+// The portal's name (0.1.1; read from the game's code under D2RLoader 1.4.1-beta):
+//   - A red portal's hover name is the name of the level in its destination field: the client's hover text reads the
+//     field (+0x34AD40) of an object whose objects.txt SubClass includes 4 (a portal) and shows that level's levels.txt
+//     name, in the player's language (+0xC1882). The client takes the field from the object's packet: it is the server's.
+//   - The server fills it when it makes a red portal (object 60, InitFn 12, +0x50EAE0), from a fixed list by the level
+//     the portal stands in: in the Rogue Encampment it is level 39 (the cube's portal: "the Secret Cow Level"), in
+//     Stony Field 38, in Tristram 4 ("Stony Field"), in Harrogath 121, and so on. CreatePortal leaves it as it is; the
+//     partner it makes gets the level its source stands in (+0x435DD0), so the Moo Moo Farm's exit portal of a
+//     Tristram portal is named "Tristram".
+//   - Where the game wants another name it sets the field itself right after CreatePortal: its Uber Tristram portal
+//     routine (+0x5DA430, cubemain output 3, in Harrogath) calls CreatePortal with level 136 and then the field's
+//     setter (+0x34E9D0) with 136 on the new portal; the routine for the other Uber portals does the same.
+//   The plugin does that too: right after its CreatePortal call it sets the new portal's field to 39 with the same
+//   setter, so the Tristram portal carries the Cow Level's name like the cube's portal. Nothing else reads the field
+//   differently for 39 than for 4: the red portal's operate routine needs a levels.txt row for it and refuses act 5 in
+//   a classic game (39 and 4 are both act 1), and the partner lookup (+0x490070) takes the act of that level (the same
+//   act). The partner and every other portal are left as the game makes them.
+//
 // Every routine used is found by its bytes in the running game and checked against the others: the cube's own call
 // sites give the routines, the cube's table must lead to the cow routine found, and the operate table's entry 30 must
-// be the routine hooked. If one thing is not as expected the plugin hooks nothing and says so in its log.
+// be the routine hooked. If one thing is not as expected the plugin hooks nothing and says so in its log. What the
+// portal's name needs (the Uber Tristram portal routine, whose calls must be the cube's routines and whose call after
+// CreatePortal gives the setter; the partner lookup, whose call of GetActFromLevelId must be CreatePortal's and which
+// gives the field's reader) is checked the same way; if that is not as expected the portal opens as in 0.1.0, keeps
+// the name the game gives it, and the log says so.
 #include <D2RLPlugin/api.h>
 
 #include <windows.h>
@@ -58,7 +80,7 @@ constexpr D2RL::PluginInfo kInfo{
     .abiVersion = D2RL_PLUGIN_ABI_VERSION,
     .id = "convenient-cows",
     .name = "Convenient Cows",
-    .version = "0.1.0",
+    .version = "0.1.1",
     .author = "rokayas",
     .description = "Clicking the exploding cow in Tristram also opens the Cow Level portal there, for whoever the cube recipe would open it for.",
     .flags = D2RL::PluginFlags::Server | D2RL::PluginFlags::NativeHooks,
@@ -72,7 +94,7 @@ void (*g_test_log)(bool warn, const char* text) = nullptr;
 #endif
 
 void logf(bool warn, const char* format, ...) {
-  char text[1200];
+  char text[2048];
   va_list args;
   va_start(args, format);
   std::vsnprintf(text, sizeof(text), format, args);
@@ -337,6 +359,46 @@ constexpr const char* kGameFlag =
     "30 00 E8 ?? ?? ?? ?? 84 C0 74 01 CC 48 8B 4B 10 44 8B C7 8B D6 48 8B 5C 24 38 48 8B 74 24 40 48 83 C4 20 5F E9";
 constexpr size_t kGameFlagJump = 0x4D;
 
+// For the portal's name. The game's Uber Tristram portal routine (cubemain output 3), whole, every call's target left
+// open: the player's room, which must be level 0x6D (Harrogath), Hell (difficulty byte 2), the game's "opened" field
+// +0x1A5EC clear; the player's square, the search for a place (3, 0x400, 4, 100), CreatePortal with level 0x88 and
+// object 0x3C and an out pointer, then - the new portal in hand - "mov dl,88h; call" the setter of its destination
+// level; on failure the "I can't" sound.
+constexpr const char* kUberPortal =
+    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 60 48 8B D9 48 8B FA 48 8B CA E8 ?? ?? ?? ?? 48 8B F0 48 85 C0 0F 84 0E 01 00 00 "
+    "48 8B C8 E8 ?? ?? ?? ?? 83 F8 6D 0F 85 FD 00 00 00 80 BB 04 01 00 00 02 0F 85 F0 00 00 00 83 BB EC A5 01 00 00 0F 85 E3 00 "
+    "00 00 48 8D 94 24 80 00 00 00 48 C7 84 24 88 00 00 00 00 00 00 00 48 8B CF E8 ?? ?? ?? ?? C7 44 24 38 64 00 00 00 48 8D 84 "
+    "24 88 00 00 00 C7 44 24 30 04 00 00 00 4C 8D 84 24 80 00 00 00 48 89 44 24 28 41 B9 03 00 00 00 48 8B D6 C7 44 24 20 00 04 "
+    "00 00 48 8B CB E8 ?? ?? ?? ?? 4C 8B 84 24 88 00 00 00 4D 85 C0 74 7C 44 8B 8C 24 80 00 00 00 48 8D 44 24 50 C7 44 24 48 00 "
+    "00 00 00 48 8B D7 C7 44 24 40 00 00 00 00 48 8B CB C7 44 24 38 3C 00 00 00 48 89 44 24 30 8B 84 24 84 00 00 00 C7 44 24 28 "
+    "88 00 00 00 89 44 24 20 E8 ?? ?? ?? ?? 85 C0 74 30 48 8B 4C 24 50 48 85 C9 74 07 B2 88 E8 ?? ?? ?? ?? C7 83 EC A5 01 00 01 "
+    "00 00 00 B8 01 00 00 00 48 8B 5C 24 70 48 8B 74 24 78 48 83 C4 60 5F C3 BA 15 00 00 00 4C 8B C7 48 8B CF E8 ?? ?? ?? ?? 48 "
+    "8B 5C 24 70 33 C0 48 8B 74 24 78 48 83 C4 60 5F C3";
+// Its calls: the player's room, the room's level, the player's square, the search, CreatePortal, the setter.
+constexpr size_t kUberUnitRoom = 0x18, kUberRoomLevel = 0x2C, kUberUnitSquare = 0x6B, kUberFindSpot = 0xA9,
+                 kUberCreatePortal = 0xFE, kUberSetLevel = 0x113;
+
+// The setter of an object's destination level, from its entry to where it takes the object's data: the level a byte,
+// the unit not null and of type 2 (an object). (What follows is the store; under D2RLoader a jump into its section.)
+constexpr const char* kSetLevel =
+    "48 89 5C 24 08 57 48 83 EC 20 0F B6 FA 48 8B D9 48 85 C9 75 13 88 4C 24 38 48 8D 4C 24 38 E8 ?? ?? ?? ?? 84 C0 74 01 CC 83 "
+    "3B 02 74 14 48 8D 4C 24 38 C6 44 24 38 00 E8 ?? ?? ?? ?? 84 C0 74 01 CC 48 8B 43 10";
+
+// The portal partner lookup (the portal's operate routine asks it where its partner is), from its entry to where it
+// reads the partner's square: the portal's destination level (the reader's call at +0x39, 16 bits used), that level's
+// act (GetActFromLevelId at +0x48, the call that follows the CreatePortal pattern above, at +0xD0 there), the game's
+// acts at +0x190.
+constexpr const char* kPartnerLookup =
+    "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 41 56 41 57 48 83 EC 30 48 8B FA 48 8B D9 48 85 D2 75 13 48 8D 4C 24 50 88 "
+    "54 24 50 E8 ?? ?? ?? ?? 84 C0 74 01 CC 48 8B CF E8 ?? ?? ?? ?? 0F B6 8B 06 01 00 00 0F B7 D0 E8 ?? ?? ?? ?? 0F B6 C8 48 8D "
+    "B3 90 01 00 00 8B E9 48 8B 47 10 48 89 4C 24 50 44 8B 70 24 44 8B 78 28";
+constexpr size_t kLookupGetLevel = 0x39, kLookupAct = 0x48, kCreatePortalAct = 0xD0;
+
+// The reader of an object's destination level, from its entry to where it takes the object's data.
+constexpr const char* kGetLevel =
+    "40 53 48 83 EC 20 48 8B D9 48 85 C9 75 13 88 4C 24 30 48 8D 4C 24 30 E8 ?? ?? ?? ?? 84 C0 74 01 CC 83 3B 02 74 14 48 8D 4C "
+    "24 30 C6 44 24 30 00 E8 ?? ?? ?? ?? 84 C0 74 01 CC 48 8B 43 10";
+
 // --- the game's data, as the routines above use it --------------------------------------------------------------------
 constexpr size_t kUnitType = 0x00, kUnitClass = 0x04, kUnitId = 0x08, kUnitData = 0x10, kUnitPath = 0x38;
 constexpr uint32_t kPlayer = 0, kObject = 2;
@@ -367,6 +429,10 @@ using FindSpotFn = void(__fastcall*)(void* game, void* room, Square* square, int
                                      int32_t radius);
 using CreatePortalFn = int32_t(__fastcall*)(void* game, void* unit, void* room, int32_t x, int32_t y, int32_t level, void** out_portal,
                                             int32_t object, int32_t exact, int32_t anywhere);
+using SetLevelFn = void(__fastcall*)(void* object, int32_t level);  // the level is taken as a byte
+using GetLevelFn = uint32_t(__fastcall*)(void* object);           // 16 bits under D2RLoader
+constexpr size_t kObjectData = 0x80;                                // what is read of an object's data before the setter is asked
+constexpr uint32_t kLevelMask = 0xFFFF;
 
 struct Game {
   const uint8_t* operate = nullptr;  // hooked
@@ -385,16 +451,58 @@ struct Game {
   UnitSquareFn unit_square = nullptr;
   FindSpotFn find_spot = nullptr;
   CreatePortalFn create_portal = nullptr;
+  // The portal's name: all four, or none (then the portal keeps the game's name, as in 0.1.0).
+  const uint8_t* uber_portal = nullptr;
+  const uint8_t* partner_lookup = nullptr;
+  SetLevelFn set_level = nullptr;
+  GetLevelFn get_level = nullptr;
+  uintptr_t base = 0;
 };
 Game g_game;
+const char* g_naming_missing = nullptr;  // why the portal's name cannot be given (nullptr: it can)
 std::atomic<int> g_bound{0};  // 0 not yet, 1 found and hooked, -1 not as expected (nothing hooked), -2 off, 2 unloaded
 OperateFn g_original = nullptr;  // the game's routine behind the hook
 
-// Finds everything, or says in `missing` what was not as expected. Nothing of the game is touched.
+// What the portal's name needs, once the rest is found (see the top): sets them in g_game, or says in
+// g_naming_missing what was not as expected and leaves them all unset.
+void locate_naming(const Range& text, const uint8_t* unit_room, const uint8_t* room_level, const uint8_t* unit_square,
+                   const uint8_t* find_spot, const uint8_t* create_portal) {
+  const auto in_code = [&](const uint8_t* p) { return text.has(p, 0x20); };
+  const auto is = [&](const uint8_t* at, const char* pattern) {
+    const Pattern p = parse(pattern);
+    return in_code(at) && text.has(at, p.size) && matches(at, p);
+  };
+  g_naming_missing = nullptr;
+  const auto refuse = [](const char* what) { g_naming_missing = what; };
+  const uint8_t* uber[2] = {};
+  if (find(text.from, text.size, kUberPortal, uber) != 1) return refuse("the game's Uber Tristram portal routine");
+  if (target_of(uber[0] + kUberUnitRoom) != unit_room || target_of(uber[0] + kUberRoomLevel) != room_level ||
+      target_of(uber[0] + kUberUnitSquare) != unit_square || target_of(uber[0] + kUberFindSpot) != find_spot ||
+      target_of(uber[0] + kUberCreatePortal) != create_portal)
+    return refuse("the game's Uber Tristram portal routine (its calls are not the routines the cube's cow portal routine uses)");
+  const uint8_t* set_level = target_of(uber[0] + kUberSetLevel);
+  if (!is(set_level, kSetLevel)) return refuse("the setter of a portal's destination level (the one the Uber Tristram portal routine calls)");
+  const uint8_t* lookup[2] = {};
+  if (find(text.from, text.size, kPartnerLookup, lookup) != 1) return refuse("the game's portal partner lookup");
+  if (!text.has(create_portal + kCreatePortalAct, 5) || create_portal[kCreatePortalAct] != 0xE8 ||
+      target_of(lookup[0] + kLookupAct) != target_of(create_portal + kCreatePortalAct))
+    return refuse("the game's portal partner lookup (its level-to-act call is not the portal routine's)");
+  const uint8_t* get_level = target_of(lookup[0] + kLookupGetLevel);
+  if (!is(get_level, kGetLevel) || get_level == set_level)
+    return refuse("the reader of a portal's destination level (the one the partner lookup calls)");
+  g_game.uber_portal = uber[0];
+  g_game.partner_lookup = lookup[0];
+  g_game.set_level = reinterpret_cast<SetLevelFn>(const_cast<uint8_t*>(set_level));
+  g_game.get_level = reinterpret_cast<GetLevelFn>(const_cast<uint8_t*>(get_level));
+}
+
+// Finds everything, or says in `missing` what was not as expected. Nothing of the game is touched. What the portal's
+// name needs is optional: g_naming_missing says whether it was found.
 bool locate(uintptr_t base, const char** missing) {
   Range image, text;
   *missing = nullptr;
   g_game = Game{};
+  g_naming_missing = "the routines the cow portal itself needs";
   if (!code_of(base, &image, &text)) {
     *missing = "the game's code (it cannot be read)";
     return false;
@@ -476,6 +584,8 @@ bool locate(uintptr_t base, const char** missing) {
   g_game.unit_square = reinterpret_cast<UnitSquareFn>(const_cast<uint8_t*>(unit_square));
   g_game.find_spot = reinterpret_cast<FindSpotFn>(const_cast<uint8_t*>(find_spot));
   g_game.create_portal = reinterpret_cast<CreatePortalFn>(const_cast<uint8_t*>(create_portal));
+  g_game.base = base;
+  locate_naming(text, unit_room, room_level, unit_square, find_spot, create_portal);
   return true;
 }
 
@@ -574,6 +684,63 @@ Eligibility eligible(void* game, void* player) {
   return e;
 }
 
+// The portal's name: what came of giving the new portal level 39.
+struct Naming {
+  enum State { kNamed, kNotFound, kUnreadable, kNotTaken } state = kNotFound;
+  uint32_t before = 0, after = 0;
+};
+
+const char* level_name(uint32_t level) {
+  switch (level) {
+    case 1: return "Rogue Encampment";
+    case 4: return "Stony Field";
+    case 38: return "Tristram";
+    case 39: return "Moo Moo Farm";
+    default: return "another level";
+  }
+}
+
+// Right after the portal routine, as the game's Uber Tristram portal routine does: the new portal's destination level
+// (the field its hover name comes from) set to 39 with the game's own setter, read before and after with its reader.
+Naming name_portal(void* portal) {
+  Naming r;
+  if (!g_game.set_level || !g_game.get_level) return r;
+  if (!unit_ok(portal) || read<uint32_t>(portal, kUnitType) != kObject || read<int32_t>(portal, kUnitClass) != kRedPortal ||
+      !readable(read<const void*>(portal, kUnitData), kObjectData)) {
+    r.state = Naming::kUnreadable;
+    return r;
+  }
+  r.before = g_game.get_level(portal) & kLevelMask;
+  g_game.set_level(portal, kMooMooFarm);
+  r.after = g_game.get_level(portal) & kLevelMask;
+  r.state = r.after == static_cast<uint32_t>(kMooMooFarm) ? Naming::kNamed : Naming::kNotTaken;
+  return r;
+}
+
+void log_naming(unsigned n, uint32_t portal_id, const Naming& r) {
+  const unsigned long long setter = g_game.set_level ? reinterpret_cast<uintptr_t>(g_game.set_level) - g_game.base : 0;
+  switch (r.state) {
+    case Naming::kNamed:
+      logf(false, "Cow click #%u: portal object id %u named for the Cow Level: its destination level, which its hover name is read from, "
+           "was %u (%s%s) and is now 39 (Moo Moo Farm), so the name shown is the game's own text for the Cow Level, in each player's "
+           "language - set with the game's routine +0x%llX, as the game names its Uber Tristram portal.", n, portal_id, r.before,
+           level_name(r.before), r.before == 4 ? ", the name the game gives a red portal standing in Tristram" : "", setter);
+      break;
+    case Naming::kNotFound:
+      logf(false, "Cow click #%u: portal object id %u keeps the name the game gives a red portal in Tristram (Stony Field): what is needed "
+           "to name it was not found at start (%s).", n, portal_id, g_naming_missing ? g_naming_missing : "-");
+      break;
+    case Naming::kUnreadable:
+      logf(true, "Cow click #%u: the new portal could not be read as a red portal object, so it was not named; it keeps the name the game "
+           "gives it (Stony Field).", n);
+      break;
+    case Naming::kNotTaken:
+      logf(true, "Cow click #%u: portal object id %u: the game's routine +0x%llX was asked to give it level 39, but it reads level %u (%s) "
+           "afterwards (before: %u); its hover name is that level's.", n, portal_id, setter, r.after, level_name(r.after), r.before);
+      break;
+  }
+}
+
 std::atomic<unsigned> g_clicks{0}, g_portals{0}, g_lines{0};
 std::atomic<int> g_busy{0};
 constexpr unsigned kMaxLines = 400;  // log lines about clicks in one session
@@ -658,6 +825,7 @@ void after_cow(const Click& c, int32_t result) {
            spot.x, spot.y);
     return;
   }
+  const Naming named = name_portal(portal);
   g_game.flag_set(c.game, kOpenedQuest, kOpenedFlag);
   ++g_portals;
   Square at = spot;
@@ -683,6 +851,7 @@ void after_cow(const Click& c, int32_t result) {
          n, cow_id, cow.x, cow.y, who, difficulty_name(e.difficulty), game_type, e.tables, e.quest, portal_text, apart, spot.x, spot.y,
          g_portals.load());
   }
+  if (may_log()) log_naming(n, portal_id, named);
 }
 
 int32_t operate(void* op, void* second) {
@@ -722,19 +891,31 @@ int32_t __fastcall on_operate(void* op, void* second) noexcept { return operate(
     g_bound = -1;
     return 0;
   }
+  char naming[320];
+  if (g_naming_missing) {
+    logf(true, "The portal's name cannot be given in this game build: %s is not as expected. The cow portal opens as before and keeps the "
+         "name the game gives a red portal in Tristram (Stony Field).", g_naming_missing);
+    std::snprintf(naming, sizeof(naming), "Portal name: left as the game gives it (see the line before).");
+  } else {
+    std::snprintf(naming, sizeof(naming),
+                  "Portal name: the Uber Tristram portal routine +0x%llX gives the setter of a portal's destination level +0x%llX, the "
+                  "partner lookup +0x%llX its reader +0x%llX; the Tristram portal is given level 39, the Cow Level's name.",
+                  rva(g_game.uber_portal), rva(reinterpret_cast<const void*>(g_game.set_level)), rva(g_game.partner_lookup),
+                  rva(reinterpret_cast<const void*>(g_game.get_level)));
+  }
   g_bound = 1;
   logf(false,
        "Ready: the routine of OperateFn 30 (exploding cow and chest) +0x%llX is hooked (operate table +0x%llX entry %d, dispatcher +0x%llX). "
        "The cube's cow portal routine +0x%llX (transmute output table +0x%llX entry %d -> +0x%llX) gives what is used, as the cube uses it: "
        "game flag read +0x%llX / set +0x%llX (quest 4 flag 11), quest state +0x%llX (quest 26 in a classic game, else 40, flag 0), player data "
        "+0x%llX, unit's room +0x%llX, room's level +0x%llX, unit's square +0x%llX, search for a place +0x%llX (size 3, mask 0x400, 4, 100), "
-       "portal +0x%llX (level 39, object 60, 0, 0); a unit's mode +0x%llX. Watching: object 250 in level 38, set off by a player.",
+       "portal +0x%llX (level 39, object 60, 0, 0); a unit's mode +0x%llX. %s Watching: object 250 in level 38, set off by a player.",
        rva(g_game.operate), rva(g_game.operate_table), kOperateIndex, rva(g_game.dispatch), rva(g_game.cow_portal), rva(g_game.cube_table),
        kCowPortalOutput, rva(g_game.cube_stub), rva(reinterpret_cast<const void*>(g_game.flag_get)), rva(reinterpret_cast<const void*>(g_game.flag_set)),
        rva(reinterpret_cast<const void*>(g_game.quest_state)), rva(reinterpret_cast<const void*>(g_game.player_data)),
        rva(reinterpret_cast<const void*>(g_game.unit_room)), rva(reinterpret_cast<const void*>(g_game.room_level)),
        rva(reinterpret_cast<const void*>(g_game.unit_square)), rva(reinterpret_cast<const void*>(g_game.find_spot)),
-       rva(reinterpret_cast<const void*>(g_game.create_portal)), rva(reinterpret_cast<const void*>(g_game.mode)));
+       rva(reinterpret_cast<const void*>(g_game.create_portal)), rva(reinterpret_cast<const void*>(g_game.mode)), naming);
   return 0;
 }
 
